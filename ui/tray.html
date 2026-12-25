@@ -177,6 +177,7 @@
   }
 
   window.addEventListener('focus', syncUi);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncUi(); });
   syncUi();
 </script>
 </body>

@@ -54,6 +54,7 @@ struct AppState {
 
 #[derive(Serialize)]
 struct UiStatePayload {
+    app_version: &'static str,
     config: AppConfig,
     status: EngineStatus,
     effects: &'static [EffectMeta],
@@ -110,6 +111,7 @@ fn apply_autostart(_enabled: bool) {}
 fn get_state(state: State<'_, AppState>) -> UiStatePayload {
     let guard = state.shared.lock();
     UiStatePayload {
+        app_version: env!("CARGO_PKG_VERSION"),
         config: guard.config.clone(),
         status: guard.status.clone(),
         effects: effects::catalog(),

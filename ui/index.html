@@ -916,6 +916,21 @@
     }
     const safeEl = document.getElementById('sSafeRam');
     if (safeEl) safeEl.checked = !!appCfg.safe_mode_ignore_ram;
+    if (document.getElementById('sAuto')) document.getElementById('sAuto').checked = !!appCfg.autostart;
+    if (document.getElementById('sMin')) document.getElementById('sMin').checked = !!appCfg.start_minimized;
+    if (document.getElementById('sFade')) document.getElementById('sFade').checked = !!appCfg.fade_on_sleep;
+    if (st.app_version && document.getElementById('updCurVer')) {
+      document.getElementById('updCurVer').textContent = 'v' + st.app_version;
+    }
+    if (appCfg.theme) {
+      const tMode = appCfg.theme;
+      const targetTheme = tMode === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : tMode;
+      document.documentElement.setAttribute('data-theme', targetTheme);
+      document.querySelectorAll('.seg3 button').forEach((b, idx) => {
+        const modes = ['system', 'dark', 'light'];
+        b.classList.toggle('active', modes[idx] === tMode);
+      });
+    }
     if (Array.isArray(appCfg.favorites)) {
       effects.forEach(fx => { fx.fav = appCfg.favorites.includes(fx.id); });
     }
@@ -927,6 +942,28 @@
     document.getElementById('nR').value = g.leds_right;
     document.getElementById('nB').value = g.leds_bottom;
     document.getElementById('nL').value = g.leds_left;
+    document.getElementById('inX').value = Math.round((g.inset_x ?? 0.02) * 100);
+    document.getElementById('inT').value = Math.round((g.inset_top ?? 0.02) * 100);
+    document.getElementById('inB').value = Math.round((g.inset_bottom ?? 0.05) * 100);
+    document.getElementById('depX').value = Math.round((g.depth_x ?? 0.10) * 100);
+    document.getElementById('depY').value = Math.round((g.depth_y ?? 0.14) * 100);
+    document.getElementById('gap').value = Math.round((g.gap_bot_center ?? 0) * 100);
+    document.getElementById('noStandSw').checked = (g.gap_bot_center ?? 0) === 0;
+    document.getElementById('gapWrap').style.opacity = (g.gap_bot_center ?? 0) === 0 ? 0.35 : 1;
+    document.getElementById('pinC').checked = g.pin_corners !== false;
+    document.getElementById('cGap').value = Math.round((g.corner_gap ?? 0) * 100);
+    startCorner = g.start_corner || 'BL';
+    clockwise = !!g.clockwise;
+    document.getElementById('dirBtn').textContent = clockwise ? '↻ По час.' : '↺ Против';
+    if (appCfg.strip.color_order) document.getElementById('colOrder').value = appCfg.strip.color_order;
+    if (Array.isArray(appCfg.strip.rgb_bal)) {
+      document.getElementById('balR').value = Math.round(appCfg.strip.rgb_bal[0] * 100);
+      document.getElementById('balG').value = Math.round(appCfg.strip.rgb_bal[1] * 100);
+      document.getElementById('balB').value = Math.round(appCfg.strip.rgb_bal[2] * 100);
+      document.getElementById('vBalR').textContent = appCfg.strip.rgb_bal[0].toFixed(2);
+      document.getElementById('vBalG').textContent = appCfg.strip.rgb_bal[1].toFixed(2);
+      document.getElementById('vBalB').textContent = appCfg.strip.rgb_bal[2].toFixed(2);
+    }
     renderHub();
   }
   tauriInvoke('get_state').then(applyStateFromBackend);
@@ -967,6 +1004,7 @@
       g.corner_gap = (+document.getElementById('cGap').value) / 100;
       g.start_corner = startCorner;
       g.clockwise = clockwise;
+      appCfg.strip.color_order = document.getElementById('colOrder').value || 'RGB';
       appCfg.strip.rgb_bal = [
         (+document.getElementById('balR').value) / 100,
         (+document.getElementById('balG').value) / 100,
@@ -1034,6 +1072,7 @@
         appCfg.monitor_effect = fxId;
         appCfg.asrock_effect = fxId;
         appCfg.gpu_effect = fxId;
+        appCfg.ram_effect = fxId;
       }
       tauriInvoke('set_effect', { effectId: fxId });
     } else {
@@ -1111,7 +1150,7 @@
     renderHub();
   }
   function toggleAll(val) {
-    devices.forEach(d => { if (['h205','mobo','gpu'].includes(d.id)) d.on = val; });
+    devices.forEach(d => { if (!d.safe) d.on = val; });
     tauriInvoke('set_tandem_power', { on: val });
     renderHub();
   }
@@ -1230,7 +1269,8 @@
         fx.fav = true;
         appCfg.favorites = [fx.id];
       }
-      syncCfg();
+      // Save favorites immediately (0ms debounce) so opening the tray popup right away shows the update!
+      tauriInvoke('update_config', { config: appCfg });
     }
     renderFxGrid();
   }
@@ -1400,10 +1440,6 @@
           <div>Авто-рамки (21:9 / 4:3)<small>Обрезает чёрные полосы, игнорирует субтитры</small></div>
           <label class="sw"><input type="checkbox" ${a.auto_crop?'checked':''} onchange="if(appCfg){appCfg.effect_params.ambilight.auto_crop=this.checked;syncCfg();}"><span></span></label>
         </div>
-        <div class="toggle-row">
-          <div>Авто-контекст (Кино / Игры)<small>Адаптирует отклик под активное окно</small></div>
-          <label class="sw"><input type="checkbox" checked><span></span></label>
-        </div>
         <details class="adv">
           <summary><span>Тонкая настройка цвета и HDR</span><span>▾</span></summary>
           <div class="field">
@@ -1425,21 +1461,35 @@
         </details>
       `;
     } else if (fx.type === 'music') {
+      const ep = appCfg?.effect_params || { brightness: 0.85, music_gain: 1.3 };
+      const briPct = Math.round((ep.brightness ?? 0.85) * 100);
+      const gainVal = ep.music_gain ?? 1.3;
       html = `
         <div class="field">
-          <div class="field-head"><span>Яркость</span><strong id="vBri">85%</strong></div>
-          <input type="range" min="0" max="100" value="85" oninput="document.getElementById('vBri').textContent=this.value+'%';if(appCfg){appCfg.effect_params.brightness=this.value/100;syncCfg();}">
+          <div class="field-head"><span>Яркость</span><strong id="vBri">${briPct}%</strong></div>
+          <input type="range" min="0" max="100" value="${briPct}" oninput="document.getElementById('vBri').textContent=this.value+'%';if(appCfg){appCfg.effect_params.brightness=this.value/100;syncCfg();}">
         </div>
         <div class="field">
-          <div class="field-head"><span>Чувствительность (Gain)</span><strong id="vGn">1.3×</strong></div>
-          <input type="range" min="50" max="250" value="130" oninput="document.getElementById('vGn').textContent=(this.value/100).toFixed(1)+'×'">
+          <div class="field-head"><span>Чувствительность (Gain)</span><strong id="vGn">${gainVal.toFixed(1)}×</strong></div>
+          <input type="range" min="50" max="250" value="${Math.round(gainVal*100)}" oninput="document.getElementById('vGn').textContent=(this.value/100).toFixed(1)+'×';if(appCfg){appCfg.effect_params.music_gain=this.value/100;syncCfg();}">
         </div>
-        <div class="toggle-row">
-          <div>Авто-уровень громкости (AGC)<small>Системный звук WASAPI без микрофона</small></div>
-          <label class="sw"><input type="checkbox" checked><span></span></label>
+        <div style="font-size:11px;color:var(--text-dim);margin-top:6px">Захват системного звука Windows (WASAPI Loopback, без микрофона, встроенный AGC).</div>
+      `;
+    } else if (fx.type === 'bio') {
+      const ep = appCfg?.effect_params || { brightness: 0.85, temp_kelvin: 4000 };
+      const briPct = Math.round((ep.brightness ?? 0.85) * 100);
+      const tmpK = ep.temp_kelvin ?? 4000;
+      html = `
+        <div class="field">
+          <div class="field-head"><span>Температура белого</span><strong id="vTmp">${tmpK} K</strong></div>
+          <input type="range" min="2700" max="6500" step="100" value="${tmpK}" oninput="document.getElementById('vTmp').textContent=this.value+' K';if(appCfg){appCfg.effect_params.temp_kelvin=+this.value;syncCfg();}">
+        </div>
+        <div class="field">
+          <div class="field-head"><span>Яркость</span><strong id="vBri">${briPct}%</strong></div>
+          <input type="range" min="0" max="100" value="${briPct}" oninput="document.getElementById('vBri').textContent=this.value+'%';if(appCfg){appCfg.effect_params.brightness=this.value/100;syncCfg();}">
         </div>
       `;
-    } else if (fx.type === 'solid' || fx.type === 'bio') {
+    } else if (fx.type === 'solid') {
       const rgb = getSlotRgb();
       cpHsv = rgbToHsv(rgb[0], rgb[1], rgb[2]);
       const hex = rgbToHex(rgb[0], rgb[1], rgb[2]).toUpperCase();
@@ -1478,27 +1528,31 @@
         </div>
       `;
     } else {
+      const ep = appCfg?.effect_params || { brightness: 0.85, speed: 0.45, density: 0.60, mirror: true };
+      const briPct = Math.round((ep.brightness ?? 0.85) * 100);
+      const spdPct = Math.round((ep.speed ?? 0.45) * 100);
+      const denPct = Math.round((ep.density ?? 0.60) * 100);
       html = `
         <div class="field">
-          <div class="field-head"><span>Яркость</span><strong id="vBri">80%</strong></div>
-          <input type="range" min="0" max="100" value="80" oninput="document.getElementById('vBri').textContent=this.value+'%';if(appCfg){appCfg.effect_params.brightness=this.value/100;syncCfg();}">
+          <div class="field-head"><span>Яркость</span><strong id="vBri">${briPct}%</strong></div>
+          <input type="range" min="0" max="100" value="${briPct}" oninput="document.getElementById('vBri').textContent=this.value+'%';if(appCfg){appCfg.effect_params.brightness=this.value/100;syncCfg();}">
         </div>
         <div class="field">
-          <div class="field-head"><span>Скорость анимации</span><strong id="vSpd">45%</strong></div>
-          <input type="range" min="5" max="100" value="45" oninput="document.getElementById('vSpd').textContent=this.value+'%';if(appCfg){appCfg.effect_params.speed=this.value/100;syncCfg();}">
+          <div class="field-head"><span>Скорость анимации</span><strong id="vSpd">${spdPct}%</strong></div>
+          <input type="range" min="5" max="100" value="${spdPct}" oninput="document.getElementById('vSpd').textContent=this.value+'%';if(appCfg){appCfg.effect_params.speed=this.value/100;syncCfg();}">
         </div>
         <div class="field">
-          <div class="field-head"><span>Плотность / Масштаб</span><strong id="vDen">60%</strong></div>
-          <input type="range" min="10" max="100" value="60" oninput="document.getElementById('vDen').textContent=this.value+'%';if(appCfg){appCfg.effect_params.density=this.value/100;syncCfg();}">
+          <div class="field-head"><span>Плотность / Масштаб</span><strong id="vDen">${denPct}%</strong></div>
+          <input type="range" min="10" max="100" value="${denPct}" oninput="document.getElementById('vDen').textContent=this.value+'%';if(appCfg){appCfg.effect_params.density=this.value/100;syncCfg();}">
         </div>
         <div class="toggle-row">
           <div>Зеркалить от центра</div>
-          <label class="sw"><input type="checkbox" checked onchange="if(appCfg){appCfg.effect_params.mirror=this.checked;syncCfg();}"><span></span></label>
+          <label class="sw"><input type="checkbox" ${ep.mirror?'checked':''} onchange="if(appCfg){appCfg.effect_params.mirror=this.checked;syncCfg();}"><span></span></label>
         </div>
       `;
     }
     box.innerHTML = `<div class="insp-head"><span class="insp-title">${fx.name}</span><span class="insp-sub">Настройки эффекта</span></div>${html}`;
-    if (fx.type === 'solid' || fx.type === 'bio') {
+    if (fx.type === 'solid') {
       drawSvCanvas();
       bindColorPickerEvents();
     }
