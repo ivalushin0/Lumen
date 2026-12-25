@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, State};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, State};
 
 #[derive(Debug, Clone, Serialize)]
 struct EngineStatus {
@@ -275,6 +275,159 @@ fn set_brightness(state: State<'_, AppState>, brightness: f32) -> Result<(), Str
 #[tauri::command]
 fn open_main_window(app: AppHandle) {
     show_main_window(&app);
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current_version: String,
+    latest_version: String,
+    has_update: bool,
+    release_url: String,
+    download_url: Option<String>,
+    notes: String,
+}
+
+fn parse_ver(v: &str) -> (u32, u32, u32) {
+    let clean = v.trim().trim_start_matches('v');
+    let mut parts = clean.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+fn check_github_update() -> Result<UpdateInfo, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let out = std::process::Command::new("curl.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "-sSL",
+                "--max-time",
+                "10",
+                "-H",
+                "User-Agent: Lumen-Updater",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "https://api.github.com/repos/ivalushin0/Lumen/releases/latest",
+            ])
+            .output()
+            .map_err(|e| format!("Не удалось запустить curl.exe: {e}"))?;
+
+        if !out.status.success() {
+            return Err("Не удалось подключиться к GitHub API".into());
+        }
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))?;
+
+        let tag = body
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .ok_or("Релизы на GitHub не найдены")?;
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let latest = tag.trim_start_matches('v').to_string();
+        let has_update = parse_ver(&latest) > parse_ver(&current);
+        let release_url = body
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("https://github.com/ivalushin0/Lumen/releases")
+            .to_string();
+        let notes = body
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(400)
+            .collect();
+        let download_url = body
+            .get("assets")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter().find_map(|a| {
+                    let name = a.get("name")?.as_str()?;
+                    if name.eq_ignore_ascii_case("lumen.exe") {
+                        a.get("browser_download_url")?.as_str().map(String::from)
+                    } else {
+                        None
+                    }
+                })
+            });
+
+        Ok(UpdateInfo {
+            current_version: current,
+            latest_version: latest,
+            has_update,
+            release_url,
+            download_url,
+            notes,
+        })
+    }
+    #[cfg(not(windows))]
+    Err("Только для Windows".into())
+}
+
+#[tauri::command]
+fn install_github_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+) -> Result<(), String> {
+    if !download_url.starts_with("https://github.com/ivalushin0/Lumen/releases/download/") {
+        return Err("Недопустимый URL обновления".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let cur_exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+        let tmp_exe = std::env::temp_dir().join("lumen_update_new.exe");
+
+        let out = std::process::Command::new("curl.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "-sSL",
+                "--max-time",
+                "90",
+                "-o",
+                &tmp_exe.to_string_lossy(),
+                &download_url,
+            ])
+            .output()
+            .map_err(|e| format!("Ошибка загрузки обновления: {e}"))?;
+        if !out.status.success() {
+            return Err("Не удалось скачать новую версию с GitHub".into());
+        }
+        let bytes = std::fs::read(&tmp_exe).map_err(|e| format!("read tmp: {e}"))?;
+        if bytes.len() < 500_000 || !bytes.starts_with(b"MZ") {
+            let _ = std::fs::remove_file(&tmp_exe);
+            return Err("Скачанный файл повреждён".into());
+        }
+
+        let ps_script = format!(
+            "Start-Sleep -Seconds 1; for($i=0;$i -lt 20;$i++){{ try {{ Copy-Item -Path '{}' -Destination '{}' -Force; Remove-Item -Path '{}' -Force -ErrorAction SilentlyContinue; Start-Process -FilePath '{}'; break }} catch {{ Start-Sleep -Milliseconds 300 }} }}",
+            tmp_exe.display(),
+            cur_exe.display(),
+            tmp_exe.display(),
+            cur_exe.display()
+        );
+        let _ = std::process::Command::new("powershell.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
+            .spawn();
+
+        state.stop_flag.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Только для Windows".into())
 }
 
 #[tauri::command]
@@ -734,21 +887,50 @@ fn toggle_tray_popup(app: &AppHandle, click_pos: PhysicalPosition<f64>) {
             let _ = pop.hide();
             return;
         }
+        let fav_count = app
+            .state::<AppState>()
+            .shared
+            .lock()
+            .config
+            .favorites
+            .len()
+            .clamp(1, 7);
+        let logical_h = 176.0 + (fav_count as f64) * 29.0;
         let scale = pop.scale_factor().unwrap_or(1.0);
-        let w = (236.0 * scale) as i32;
-        let h = (318.0 * scale) as i32;
+        let w = (244.0 * scale) as i32;
+        let h = (logical_h * scale) as i32;
+        let _ = pop.set_size(PhysicalSize::new(w as u32, h as u32));
+
         let mut x = click_pos.x as i32 - w / 2;
-        let mut y = click_pos.y as i32 - h - (12.0 * scale) as i32;
-        if let Ok(Some(mon)) = pop.current_monitor() {
-            let mpos = mon.position();
-            let msz = mon.size();
-            let min_x = mpos.x + 8;
-            let max_x = mpos.x + msz.width as i32 - w - 8;
-            let min_y = mpos.y + 8;
-            let max_y = mpos.y + msz.height as i32 - h - 48;
+        let mut y = click_pos.y as i32 - h - (10.0 * scale) as i32;
+
+        // Clamp strictly inside monitor work_area() so the Windows taskbar NEVER overlaps "Выход"!
+        let mon_opt = pop
+            .available_monitors()
+            .ok()
+            .and_then(|list| {
+                list.into_iter().find(|m| {
+                    let p = m.position();
+                    let s = m.size();
+                    (click_pos.x as i32) >= p.x
+                        && (click_pos.x as i32) < p.x + s.width as i32
+                        && (click_pos.y as i32) >= p.y
+                        && (click_pos.y as i32) < p.y + s.height as i32
+                })
+            })
+            .or_else(|| pop.current_monitor().ok().flatten());
+
+        if let Some(mon) = mon_opt {
+            let wa = mon.work_area();
+            let pad = (8.0 * scale) as i32;
+            let min_x = wa.position.x + pad;
+            let max_x = wa.position.x + wa.size.width as i32 - w - pad;
+            let min_y = wa.position.y + pad;
+            let max_y = wa.position.y + wa.size.height as i32 - h - pad;
             x = x.clamp(min_x, max_x.max(min_x));
             y = y.clamp(min_y, max_y.max(min_y));
         }
+
         let _ = pop.set_position(PhysicalPosition::new(x, y));
         let _ = pop.show();
         let _ = pop.set_focus();
@@ -827,6 +1009,8 @@ fn main() {
             set_device_effect,
             set_brightness,
             open_main_window,
+            check_github_update,
+            install_github_update,
             quit_app,
             update_config,
             test_led_one,

@@ -20,9 +20,14 @@
     padding: 6px;
     display: flex; flex-direction: column;
   }
+  .fx-scroll {
+    flex: 1; min-height: 0; overflow-y: auto;
+  }
+  .fx-scroll::-webkit-scrollbar { width: 4px; }
+  .fx-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
   .tm-item {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 6.5px 10px; border-radius: 7px;
+    padding: 6px 10px; border-radius: 7px;
     color: #eef0f5; font-size: 12.5px; font-weight: 400;
     cursor: pointer; transition: background 0.12s;
   }
@@ -39,16 +44,16 @@
   }
   .tm-mark.off { background: #525763; }
   .tm-check { color: #6ea8fe; font-size: 12px; font-weight: 600; }
-  .tm-div { height: 1px; background: rgba(255, 255, 255, 0.08); margin: 4px 6px; }
+  .tm-div { height: 1px; background: rgba(255, 255, 255, 0.08); margin: 4px 6px; flex-shrink: 0; }
   .tm-cap {
-    padding: 3px 10px 4px;
+    padding: 3px 10px 4px; flex-shrink: 0;
     font-size: 10.5px; font-weight: 600; color: #717889;
     letter-spacing: 0.02em;
     display: flex; justify-content: space-between;
   }
   .bri-grid {
     display: grid; grid-template-columns: repeat(4, 1fr);
-    gap: 4px; padding: 2px 6px 5px;
+    gap: 4px; padding: 2px 6px 5px; flex-shrink: 0;
   }
   .bri-chip {
     padding: 4.5px 0; border-radius: 6px;
@@ -73,12 +78,8 @@
   </div>
   <div class="tm-div"></div>
 
-  <div class="tm-cap"><span>Тандем · Все устройства</span></div>
-  <div class="tm-item" data-fx="screen_hdr" onclick="pickFx('screen_hdr')"><span>Захват экрана (HDR)</span><span class="tm-check"></span></div>
-  <div class="tm-item soft" data-fx="aurora" onclick="pickFx('aurora')"><span>★ Северное сияние</span><span class="tm-check"></span></div>
-  <div class="tm-item soft" data-fx="fire" onclick="pickFx('fire')"><span>★ Камин / Угли</span><span class="tm-check"></span></div>
-  <div class="tm-item soft" data-fx="music_spec" onclick="pickFx('music_spec')"><span>★ Музыка: Спектр</span><span class="tm-check"></span></div>
-  <div class="tm-item soft" data-fx="cyberpunk" onclick="pickFx('cyberpunk')"><span>★ Киберпанк-волна</span><span class="tm-check"></span></div>
+  <div class="tm-cap"><span>Избранные эффекты (★)</span></div>
+  <div class="fx-scroll" id="fxList"></div>
 
   <div class="tm-div"></div>
   <div class="tm-cap"><span>Яркость</span><span id="briLbl" style="color:#b5bccb">85%</span></div>
@@ -101,6 +102,27 @@
   const hideSelf = () => window.__TAURI__?.window?.getCurrentWindow?.().hide();
   let isPowerOn = true;
 
+  const FX_NAMES = {
+    screen_hdr: 'Захват экрана (HDR)',
+    cinema: 'Кинотеатр 21:9',
+    esports: 'Киберспорт (Быстр.)',
+    aurora: 'Северное сияние',
+    fire: 'Камин / Угли',
+    sunset: 'Закат над океаном',
+    biorhythm: 'Биоритм (День/Ночь)',
+    lava: 'Лава-лампа',
+    storm: 'Гроза в ночи',
+    stars: 'Звёздное небо',
+    rainbow: 'Плавная радуга',
+    cyberpunk: 'Киберпанк-волна',
+    meteor: 'Метеорный дождь',
+    matrix: 'Матрица',
+    music_spec: 'Музыка: Спектр',
+    music_hybrid: 'Музыка + Экран',
+    music_bass: 'Бас-пульс',
+    solid: 'Статика / Градиент',
+  };
+
   function syncUi() {
     invoke('get_state').then(st => {
       if (!st?.config) return;
@@ -110,10 +132,20 @@
       document.getElementById('pwrTxt').textContent = isPowerOn ? 'Выключить подсветку' : 'Включить подсветку';
 
       const curFx = st.config.tandem_effect || 'screen_hdr';
-      document.querySelectorAll('.tm-item[data-fx]').forEach(el => {
-        const active = el.dataset.fx === curFx;
-        el.classList.toggle('soft', !active);
-        el.querySelector('.tm-check').textContent = active ? '✓' : '';
+      const favs = Array.isArray(st.config.favorites) && st.config.favorites.length > 0
+        ? st.config.favorites
+        : ['screen_hdr', 'aurora', 'fire', 'music_spec'];
+
+      const list = document.getElementById('fxList');
+      list.innerHTML = '';
+      favs.forEach(fxId => {
+        const name = FX_NAMES[fxId] || fxId;
+        const active = fxId === curFx;
+        const row = document.createElement('div');
+        row.className = 'tm-item' + (active ? '' : ' soft');
+        row.onclick = () => pickFx(fxId);
+        row.innerHTML = `<span>★ ${name}</span><span class="tm-check">${active ? '✓' : ''}</span>`;
+        list.appendChild(row);
       });
 
       const bri = Math.round((st.config.effect_params?.ambilight?.brightness ?? 0.85) * 100);
