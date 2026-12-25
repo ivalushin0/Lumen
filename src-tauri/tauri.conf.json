@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Lumen",
+  "version": "0.1.0",
+  "identifier": "com.lumen.ambilight",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lumen",
+        "width": 980,
+        "height": 660,
+        "minWidth": 840,
+        "minHeight": 580,
+        "resizable": true,
+        "decorations": false,
+        "center": true
+      },
+      {
+        "label": "tray-popup",
+        "title": "Lumen Tray",
+        "url": "tray.html",
+        "width": 236,
+        "height": 318,
+        "resizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "shadow": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"]
+  }
+}

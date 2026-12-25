@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>Lumen Tray</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #181a20; color: #eef0f5;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 12.5px;
+    line-height: 1.3;
+    -webkit-font-smoothing: antialiased;
+  }
+  .menu {
+    width: 100%; height: 100%;
+    background: #181a20;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 6px;
+    display: flex; flex-direction: column;
+  }
+  .tm-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6.5px 10px; border-radius: 7px;
+    color: #eef0f5; font-size: 12.5px; font-weight: 400;
+    cursor: pointer; transition: background 0.12s;
+  }
+  .tm-item:hover { background: rgba(255, 255, 255, 0.08); }
+  .tm-item.bold { font-weight: 600; }
+  .tm-item.soft { color: #b5bccb; }
+  .tm-item.soft:hover { color: #eef0f5; }
+  .tm-item.danger:hover { background: rgba(248, 113, 113, 0.14); color: #f87171; }
+  .tm-left { display: flex; align-items: center; gap: 8px; }
+  .tm-mark {
+    width: 18px; height: 18px; border-radius: 5px;
+    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    display: grid; place-items: center; color: #fff; font-size: 10px;
+  }
+  .tm-mark.off { background: #525763; }
+  .tm-check { color: #6ea8fe; font-size: 12px; font-weight: 600; }
+  .tm-div { height: 1px; background: rgba(255, 255, 255, 0.08); margin: 4px 6px; }
+  .tm-cap {
+    padding: 3px 10px 4px;
+    font-size: 10.5px; font-weight: 600; color: #717889;
+    letter-spacing: 0.02em;
+    display: flex; justify-content: space-between;
+  }
+  .bri-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 4px; padding: 2px 6px 5px;
+  }
+  .bri-chip {
+    padding: 4.5px 0; border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.03);
+    color: #9aa1ae; font-family: inherit; font-size: 11px; font-weight: 500;
+    cursor: pointer; transition: 0.12s;
+  }
+  .bri-chip:hover { background: rgba(255, 255, 255, 0.09); color: #eef0f5; }
+  .bri-chip.active {
+    background: rgba(110, 168, 254, 0.16);
+    border-color: #6ea8fe; color: #6ea8fe; font-weight: 600;
+  }
+  .dot-st { width: 7px; height: 7px; border-radius: 50%; background: #5dd39e; }
+  .dot-st.off { background: #676e7c; }
+</style>
+</head>
+<body>
+<div class="menu">
+  <div class="tm-item bold" onclick="openMain()">
+    <span class="tm-left"><span class="tm-mark" id="tMark">✦</span><span>Открыть Lumen</span></span>
+  </div>
+  <div class="tm-div"></div>
+
+  <div class="tm-cap"><span>Тандем · Все устройства</span></div>
+  <div class="tm-item" data-fx="screen_hdr" onclick="pickFx('screen_hdr')"><span>Захват экрана (HDR)</span><span class="tm-check"></span></div>
+  <div class="tm-item soft" data-fx="aurora" onclick="pickFx('aurora')"><span>★ Северное сияние</span><span class="tm-check"></span></div>
+  <div class="tm-item soft" data-fx="fire" onclick="pickFx('fire')"><span>★ Камин / Угли</span><span class="tm-check"></span></div>
+  <div class="tm-item soft" data-fx="music_spec" onclick="pickFx('music_spec')"><span>★ Музыка: Спектр</span><span class="tm-check"></span></div>
+  <div class="tm-item soft" data-fx="cyberpunk" onclick="pickFx('cyberpunk')"><span>★ Киберпанк-волна</span><span class="tm-check"></span></div>
+
+  <div class="tm-div"></div>
+  <div class="tm-cap"><span>Яркость</span><span id="briLbl" style="color:#b5bccb">85%</span></div>
+  <div class="bri-grid">
+    <button class="bri-chip" data-b="25" onclick="pickBri(25)">25%</button>
+    <button class="bri-chip" data-b="50" onclick="pickBri(50)">50%</button>
+    <button class="bri-chip" data-b="80" onclick="pickBri(80)">80%</button>
+    <button class="bri-chip" data-b="100" onclick="pickBri(100)">100%</button>
+  </div>
+
+  <div class="tm-div"></div>
+  <div class="tm-item" onclick="togglePower()">
+    <span class="tm-left"><span class="dot-st" id="pwrDot"></span><span id="pwrTxt">Выключить подсветку</span></span>
+  </div>
+  <div class="tm-item soft danger" onclick="quitApp()"><span>Выход</span></div>
+</div>
+
+<script>
+  const invoke = (cmd, args = {}) => window.__TAURI__?.core?.invoke(cmd, args).catch(e => console.warn(cmd, e));
+  const hideSelf = () => window.__TAURI__?.window?.getCurrentWindow?.().hide();
+  let isPowerOn = true;
+
+  function syncUi() {
+    invoke('get_state').then(st => {
+      if (!st?.config) return;
+      isPowerOn = !!st.config.tandem_on;
+      document.getElementById('tMark').classList.toggle('off', !isPowerOn);
+      document.getElementById('pwrDot').classList.toggle('off', !isPowerOn);
+      document.getElementById('pwrTxt').textContent = isPowerOn ? 'Выключить подсветку' : 'Включить подсветку';
+
+      const curFx = st.config.tandem_effect || 'screen_hdr';
+      document.querySelectorAll('.tm-item[data-fx]').forEach(el => {
+        const active = el.dataset.fx === curFx;
+        el.classList.toggle('soft', !active);
+        el.querySelector('.tm-check').textContent = active ? '✓' : '';
+      });
+
+      const bri = Math.round((st.config.effect_params?.ambilight?.brightness ?? 0.85) * 100);
+      document.getElementById('briLbl').textContent = bri + '%';
+      document.querySelectorAll('.bri-chip').forEach(b => {
+        b.classList.toggle('active', Math.abs((+b.dataset.b) - bri) <= 6);
+      });
+    });
+  }
+
+  function togglePower() {
+    isPowerOn = !isPowerOn;
+    invoke('set_tandem_power', { on: isPowerOn }).then(() => { syncUi(); hideSelf(); });
+  }
+  function pickFx(fxId) {
+    invoke('set_effect', { effectId: fxId }).then(() => { syncUi(); hideSelf(); });
+  }
+  function pickBri(pct) {
+    document.getElementById('briLbl').textContent = pct + '%';
+    document.querySelectorAll('.bri-chip').forEach(b => b.classList.toggle('active', (+b.dataset.b) === pct));
+    invoke('set_brightness', { brightness: pct / 100 });
+  }
+  function openMain() {
+    invoke('open_main_window');
+    hideSelf();
+  }
+  function quitApp() {
+    invoke('quit_app');
+  }
+
+  window.addEventListener('focus', syncUi);
+  syncUi();
+</script>
+</body>
+</html>

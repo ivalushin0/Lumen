@@ -1,0 +1,6 @@
+target/
+/lumen.exe
+/SmbusI801.bin
+*.log
+.DS_Store
+Thumbs.db
