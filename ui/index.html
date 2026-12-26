@@ -875,6 +875,25 @@
   let liveRgb = [];
   let liveAudioLevel = 0;
   let sideTestOn = false;
+  let uiActive = !document.hidden && document.hasFocus();
+  let rafRunning = false;
+  let lastDrawTs = 0;
+
+  function setUiActive(on) {
+    uiActive = on;
+    if (uiActive && !rafRunning) {
+      rafRunning = true;
+      requestAnimationFrame(animateAll);
+    }
+  }
+  window.addEventListener('focus', () => {
+    setUiActive(true);
+    tauriInvoke('get_state').then(applyStateFromBackend);
+  });
+  window.addEventListener('blur', () => setUiActive(false));
+  document.addEventListener('visibilitychange', () => {
+    setUiActive(!document.hidden && document.hasFocus());
+  });
 
   function toggleSideTest() {
     sideTestOn = !sideTestOn;
@@ -883,8 +902,9 @@
     tauriInvoke('set_side_test', { enabled: sideTestOn });
   }
 
-  // Poll real live LED frame & WASAPI audio level from Rust backend (~20 FPS)
+  // Poll live LED frame ONLY while the Lumen window is actually visible & focused (0% CPU/GPU while gaming!)
   setInterval(() => {
+    if (!uiActive || document.hidden) return;
     tauriInvoke('get_live_frame').then(arr => {
       if (Array.isArray(arr) && arr.length > 0) {
         liveRgb = arr;
@@ -895,7 +915,7 @@
     tauriInvoke('get_audio_level').then(lvl => {
       if (typeof lvl === 'number') liveAudioLevel = lvl;
     });
-  }, 50);
+  }, 66);
 
   // Load real config from Rust on startup
   function applyStateFromBackend(st) {
@@ -967,11 +987,6 @@
     renderHub();
   }
   tauriInvoke('get_state').then(applyStateFromBackend);
-
-  // Refresh state when window regains focus (e.g. after changing effect/power in custom tray popup)
-  window.addEventListener('focus', () => {
-    tauriInvoke('get_state').then(applyStateFromBackend);
-  });
 
   function toggleSafeRam(isSafe) {
     const ramDev = devices.find(d => d.id === 'ram');
@@ -1712,8 +1727,16 @@
     }
   }
 
-  function animateAll() {
-    t += 0.018;
+  function animateAll(ts = 0) {
+    if (!uiActive || document.hidden) {
+      rafRunning = false;
+      return;
+    }
+    requestAnimationFrame(animateAll);
+    // Cap UI preview at ~20 FPS so GPU stays completely free for games
+    if (ts && ts - lastDrawTs < 48) return;
+    lastDrawTs = ts;
+    t += 0.045;
     const cv = document.getElementById('monCanvas');
 
     const [deskC1, deskC2] = previewColorsForFx(tandemFx, t);
@@ -1845,11 +1868,10 @@
         ctx.fillText(devices[0].on ? `Живое свечение · ${liveRgb.length || 138} LED` : 'Подсветка выключена', W / 2, H / 2 + 4);
       }
     }
-    requestAnimationFrame(animateAll);
   }
 
   renderHub();
-  animateAll();
+  setUiActive(!document.hidden);
 </script>
 </body>
 </html>

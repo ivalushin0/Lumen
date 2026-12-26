@@ -516,6 +516,19 @@ fn build_side_test_frame(geom: &lumen_core::config::ZoneGeometry) -> Vec<[u8; 3]
 
 fn spawn_led_worker(shared: Arc<Mutex<SharedEngine>>, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
+        // Run LED worker at BELOW_NORMAL priority so games (Dota 2, etc.) always get 100% CPU priority.
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetCurrentThread() -> *mut std::ffi::c_void;
+                fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+            }
+            unsafe {
+                const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+        }
         let audio = AudioSpectrum::start();
         let mut conn: Option<LedConnection> = None;
         let mut dxgi: Option<DxgiCapturer> = None;
@@ -565,7 +578,19 @@ fn spawn_led_worker(shared: Arc<Mutex<SharedEngine>>, stop: Arc<AtomicBool>) {
             let monitor_active = cfg.monitor_on || test_active || beacon_led.is_some() || side_test;
             let any_active = monitor_active || cfg.asrock_on || cfg.gpu_on || ram_active;
 
-            let audio_peak = audio_bands.iter().copied().fold(0.0f32, f32::max);
+            // Only run WASAPI audio capture when at least one active device uses a music effect (0% CPU otherwise!)
+            let is_music = |fx: &str| matches!(fx, "music_spec" | "music_hybrid" | "music_bass");
+            let need_audio = (cfg.monitor_on && is_music(&cfg.monitor_effect))
+                || (cfg.asrock_on && is_music(&cfg.asrock_effect))
+                || (cfg.gpu_on && is_music(&cfg.gpu_effect))
+                || (ram_active && is_music(&cfg.ram_effect));
+            audio.set_active(need_audio);
+
+            let audio_peak = if need_audio {
+                audio_bands.iter().copied().fold(0.0f32, f32::max)
+            } else {
+                0.0
+            };
             shared.lock().latest_audio_level = audio_peak;
 
             if !any_active {

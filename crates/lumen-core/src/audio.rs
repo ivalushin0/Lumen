@@ -9,22 +9,29 @@ use std::sync::{
 
 pub struct AudioSpectrum {
     bands: Arc<Mutex<[f32; 16]>>,
+    active: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
 
 impl AudioSpectrum {
     pub fn start() -> Self {
         let bands = Arc::new(Mutex::new([0.0f32; 16]));
+        let active = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         #[cfg(windows)]
         {
             let b_clone = bands.clone();
+            let a_clone = active.clone();
             let s_clone = stop.clone();
             std::thread::spawn(move || {
-                win_impl::capture_loop(b_clone, s_clone);
+                win_impl::capture_loop(b_clone, a_clone, s_clone);
             });
         }
-        Self { bands, stop }
+        Self { bands, active, stop }
+    }
+
+    pub fn set_active(&self, enabled: bool) {
+        self.active.store(enabled, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> [f32; 16] {
@@ -62,11 +69,22 @@ mod win_impl {
         5400.0, 7200.0, 9200.0, 11500.0,
     ];
 
-    pub fn capture_loop(bands_out: Arc<Mutex<[f32; 16]>>, stop: Arc<AtomicBool>) {
+    pub fn capture_loop(
+        bands_out: Arc<Mutex<[f32; 16]>>,
+        active: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
+    ) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             while !stop.load(Ordering::Relaxed) {
-                if let Err(_e) = run_session(&bands_out, &stop) {
+                if !active.load(Ordering::Relaxed) {
+                    if let Ok(mut g) = bands_out.lock() {
+                        *g = [0.0; 16];
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+                if let Err(_e) = run_session(&bands_out, &active, &stop) {
                     if let Ok(mut g) = bands_out.lock() {
                         *g = [0.0; 16];
                     }
@@ -79,6 +97,7 @@ mod win_impl {
 
     unsafe fn run_session(
         bands_out: &Arc<Mutex<[f32; 16]>>,
+        active: &Arc<AtomicBool>,
         stop: &Arc<AtomicBool>,
     ) -> Result<(), String> {
         let enumerator: IMMDeviceEnumerator =
@@ -136,7 +155,7 @@ mod win_impl {
             coeff[b] = 2.0 * (TAU * k / WIN as f32).cos();
         }
 
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) && active.load(Ordering::Relaxed) {
             let mut got_audio = false;
             loop {
                 let pkt_len = capture
