@@ -1647,7 +1647,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lumen"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "lumen-core",
  "parking_lot",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "half",
  "hidapi",

@@ -128,6 +128,9 @@ pub struct DxgiCapturer {
     targets: Option<DownscaleTargets>,
     format: CaptureFormat,
     buf: Vec<u8>,
+    /// Cooldown after `DXGI_ERROR_ACCESS_LOST` (e.g. Chrome exiting fullscreen YouTube video)
+    /// so we don't hammer `DuplicateOutput1` and lock DWM during swapchain transitions.
+    reinit_after: Option<std::time::Instant>,
 }
 
 impl DxgiCapturer {
@@ -140,6 +143,7 @@ impl DxgiCapturer {
             targets: None,
             format: CaptureFormat::SdrBgra8,
             buf: Vec::new(),
+            reinit_after: None,
         };
         cap.init()?;
         Ok(cap)
@@ -359,11 +363,65 @@ impl DxgiCapturer {
         }
     }
 
+    /// Lightweight duplication-only re-attach reusing the existing D3D11Device & compiled HLSL shaders.
+    /// Avoids D3D11 device recreation and shader recompilation stalls when Chrome/games toggle fullscreen.
+    fn recreate_dupl(&mut self) -> Result<(), String> {
+        let Some(device) = self.device.as_ref() else {
+            return self.init();
+        };
+        unsafe {
+            let factory: IDXGIFactory1 =
+                CreateDXGIFactory1().map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
+            let adapter: IDXGIAdapter1 = factory
+                .EnumAdapters1(0)
+                .map_err(|e| format!("EnumAdapters1: {e}"))?;
+            let output = adapter
+                .EnumOutputs(0)
+                .map_err(|e| format!("EnumOutputs(0): {e}"))?;
+
+            let dupl: IDXGIOutputDuplication = if let Ok(out5) = output.cast::<IDXGIOutput5>() {
+                let fmts = [
+                    DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    DXGI_FORMAT_B8G8R8A8_UNORM,
+                    DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+                ];
+                match out5.DuplicateOutput1(device, 0, &fmts) {
+                    Ok(d) => d,
+                    Err(_) => {
+                        let out1: IDXGIOutput1 = output
+                            .cast()
+                            .map_err(|e| format!("IDXGIOutput1 cast: {e}"))?;
+                        out1.DuplicateOutput(device)
+                            .map_err(|e| format!("DuplicateOutput: {e}"))?
+                    }
+                }
+            } else {
+                let out1: IDXGIOutput1 = output
+                    .cast()
+                    .map_err(|e| format!("IDXGIOutput1 cast: {e}"))?;
+                out1.DuplicateOutput(device)
+                    .map_err(|e| format!("DuplicateOutput: {e}"))?
+            };
+            self.dupl = Some(dupl);
+            self.reinit_after = None;
+            Ok(())
+        }
+    }
+
     /// Captures and GPU-downscales one desktop frame to 160x90.
     /// Returns `Ok(None)` when the desktop has not changed within `timeout_ms` (zero wasted CPU!).
     pub fn acquire_frame(&mut self, timeout_ms: u32) -> Result<Option<CapturedFrame>, String> {
         if self.dupl.is_none() {
-            self.init()?;
+            if let Some(until) = self.reinit_after {
+                if std::time::Instant::now() < until {
+                    return Ok(None);
+                }
+            }
+            if self.recreate_dupl().is_err() {
+                self.reinit_after =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(400));
+                return Ok(None);
+            }
         }
 
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -382,6 +440,9 @@ impl DxgiCapturer {
             }
             if is_transient_error(code) {
                 self.dupl = None;
+                // Wait 350ms so Chrome / games finish fullscreen<->windowed MPO transition cleanly
+                self.reinit_after =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(350));
                 return Ok(None);
             }
             return Err(format!("AcquireNextFrame: {e}"));
@@ -389,6 +450,11 @@ impl DxgiCapturer {
 
         let dupl_ref = self.dupl.as_ref().unwrap();
         let _guard = FrameGuard(dupl_ref);
+
+        // Skip cursor-only moves (no desktop image update) to avoid unnecessary GPU flushes
+        if info.LastPresentTime == 0 && info.TotalMetadataBufferSize == 0 {
+            return Ok(None);
+        }
         let res = res.ok_or("AcquireNextFrame returned null resource")?;
         let gpu_start = std::time::Instant::now();
 
