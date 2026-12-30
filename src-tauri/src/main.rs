@@ -423,6 +423,11 @@ fn install_github_update(
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
             .spawn();
 
+        // Persist current config + backup before exiting for update so zero settings are ever lost
+        {
+            let guard = state.shared.lock();
+            let _ = save_config(&guard.config_path, &guard.config);
+        }
         state.stop_flag.store(true, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(200));
         app.exit(0);
@@ -684,11 +689,13 @@ fn spawn_led_worker(shared: Arc<Mutex<SharedEngine>>, stop: Arc<AtomicBool>) {
                 let mut captured_rgb: Option<Vec<[u8; 3]>> = None;
                 if let Some(cap) = dxgi.as_mut() {
                     if let Ok(Some(cap_frame)) = cap.acquire_frame(16) {
-                        if cfg.effect_params.ambilight.auto_crop && frame_idx % 12 == 0 {
+                        let use_crop = cfg.effect_params.ambilight.auto_crop
+                            || cfg.monitor_effect == "cinema";
+                        if use_crop && frame_idx % 12 == 0 {
                             if let Some(new_crop) = ColorSmoother::detect_crop(&cap_frame) {
                                 crop = new_crop;
                             }
-                        } else if !cfg.effect_params.ambilight.auto_crop {
+                        } else if !use_crop {
                             crop = CropBounds::default();
                         }
                         let zones = build_zones(&cfg.strip.geometry, crop);

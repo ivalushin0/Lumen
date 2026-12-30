@@ -124,11 +124,11 @@ impl Default for AmbilightParams {
             smooth: 0.45,
             saturation: 1.05,
             gamma: 1.0,
-            black_level: 0.015,
+            black_level: 0.07,
             hdr_gain: 1.0,
             aces: true,
             dominant: false,
-            auto_crop: true,
+            auto_crop: false,
             auto_context: true,
             hide_capture: true,
         }
@@ -259,19 +259,38 @@ impl Default for AppConfig {
 }
 
 pub fn load_config(path: &Path) -> AppConfig {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<AppConfig>(&raw).ok())
-        .unwrap_or_default()
+    let try_load = |p: &Path| {
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<AppConfig>(&raw).ok())
+    };
+    if let Some(cfg) = try_load(path) {
+        return cfg;
+    }
+    let bak = path.with_extension("json.bak");
+    if let Some(cfg) = try_load(&bak) {
+        let _ = save_config(path, &cfg);
+        return cfg;
+    }
+    AppConfig::default()
 }
 
 pub fn save_config(path: &Path, cfg: &AppConfig) -> io::Result<()> {
+    use std::io::Write;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("json.tmp");
+    let bak = path.with_extension("json.bak");
     let data = serde_json::to_string_pretty(cfg)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    std::fs::write(&tmp, data)?;
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data.as_bytes())?;
+        f.sync_all()?;
+    }
+    if path.exists() {
+        let _ = std::fs::copy(path, &bak);
+    }
     std::fs::rename(&tmp, path)
 }

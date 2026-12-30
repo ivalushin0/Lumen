@@ -968,13 +968,25 @@
     document.getElementById('depX').value = Math.round((g.depth_x ?? 0.10) * 100);
     document.getElementById('depY').value = Math.round((g.depth_y ?? 0.14) * 100);
     document.getElementById('gap').value = Math.round((g.gap_bot_center ?? 0) * 100);
+    document.getElementById('vInX').textContent = document.getElementById('inX').value + '%';
+    document.getElementById('vInT').textContent = document.getElementById('inT').value + '%';
+    document.getElementById('vInB').textContent = document.getElementById('inB').value + '%';
+    document.getElementById('vDepX').textContent = document.getElementById('depX').value + '%';
+    document.getElementById('vDepY').textContent = document.getElementById('depY').value + '%';
+    document.getElementById('vGap').textContent = document.getElementById('gap').value + '%';
     document.getElementById('noStandSw').checked = (g.gap_bot_center ?? 0) === 0;
     document.getElementById('gapWrap').style.opacity = (g.gap_bot_center ?? 0) === 0 ? 0.35 : 1;
     document.getElementById('pinC').checked = g.pin_corners !== false;
     document.getElementById('cGap').value = Math.round((g.corner_gap ?? 0) * 100);
+    document.getElementById('vCGap').textContent = document.getElementById('cGap').value + '%';
     startCorner = g.start_corner || 'BL';
     clockwise = !!g.clockwise;
     document.getElementById('dirBtn').textContent = clockwise ? '↻ По час.' : '↺ Против';
+    document.querySelectorAll('#cfg-strip .chip').forEach(btn => {
+      if (btn.id === 'dirBtn') return;
+      const oc = btn.getAttribute('onclick') || '';
+      if (oc.startsWith("setCorner('")) btn.classList.toggle('active', oc.includes(`'${startCorner}'`));
+    });
     if (appCfg.strip.color_order) document.getElementById('colOrder').value = appCfg.strip.color_order;
     if (Array.isArray(appCfg.strip.rgb_bal)) {
       document.getElementById('balR').value = Math.round(appCfg.strip.rgb_bal[0] * 100);
@@ -1451,8 +1463,12 @@
           <div class="field-head"><span>Плавность переходов</span><strong id="vSmo">${Math.round(a.smooth*100)}%</strong></div>
           <input type="range" min="0" max="95" value="${Math.round(a.smooth*100)}" oninput="document.getElementById('vSmo').textContent=this.value+'%';if(appCfg){appCfg.effect_params.ambilight.smooth=this.value/100;syncCfg();}">
         </div>
+        <div class="field">
+          <div class="field-head"><span>Порог чёрного (гасить тёмные зоны)</span><strong id="vBlk">${(a.black_level*100).toFixed(0)}%</strong></div>
+          <input type="range" min="0" max="25" value="${Math.round(a.black_level*100)}" oninput="document.getElementById('vBlk').textContent=this.value+'%';if(appCfg){appCfg.effect_params.ambilight.black_level=this.value/100;syncCfg();}">
+        </div>
         <div class="toggle-row">
-          <div>Авто-рамки (21:9 / 4:3)<small>Обрезает чёрные полосы, игнорирует субтитры</small></div>
+          <div>Обрезать чёрные полосы (21:9 / 4:3)<small>ВЫКЛ — чёрные полосы гасят диоды; ВКЛ — сдвигает захват внутрь фильма</small></div>
           <label class="sw"><input type="checkbox" ${a.auto_crop?'checked':''} onchange="if(appCfg){appCfg.effect_params.ambilight.auto_crop=this.checked;syncCfg();}"><span></span></label>
         </div>
         <details class="adv">
@@ -1464,10 +1480,6 @@
           <div class="field">
             <div class="field-head"><span>Гамма LED</span><strong id="vGam">${a.gamma.toFixed(1)}</strong></div>
             <input type="range" min="6" max="25" value="${Math.round(a.gamma*10)}" oninput="document.getElementById('vGam').textContent=(this.value/10).toFixed(1);if(appCfg){appCfg.effect_params.ambilight.gamma=this.value/10;syncCfg();}">
-          </div>
-          <div class="field">
-            <div class="field-head"><span>Порог чёрного</span><strong id="vBlk">${(a.black_level*100).toFixed(1)}%</strong></div>
-            <input type="range" min="0" max="150" value="${Math.round(a.black_level*1000)}" oninput="document.getElementById('vBlk').textContent=(this.value/10).toFixed(1)+'%';if(appCfg){appCfg.effect_params.ambilight.black_level=this.value/1000;syncCfg();}">
           </div>
           <div class="toggle-row">
             <div>ACES HDR Tonemapping</div>
@@ -1582,10 +1594,10 @@
     btn.classList.add('active');
     if (!appCfg) return;
     const a = appCfg.effect_params.ambilight;
-    if (name === 'cinema') { a.smooth = 0.55; a.saturation = 1.05; a.auto_crop = true; a.brightness = 0.85; }
-    else if (name === 'games') { a.smooth = 0.18; a.saturation = 1.15; a.auto_crop = false; a.brightness = 0.95; }
-    else if (name === 'night') { a.smooth = 0.60; a.saturation = 0.95; a.brightness = 0.45; }
-    else { a.smooth = 0.45; a.saturation = 1.05; a.auto_crop = true; a.brightness = 0.85; }
+    if (name === 'cinema') { a.smooth = 0.55; a.saturation = 1.05; a.auto_crop = true; a.black_level = 0.07; a.brightness = 0.85; }
+    else if (name === 'games') { a.smooth = 0.18; a.saturation = 1.15; a.auto_crop = false; a.black_level = 0.05; a.brightness = 0.95; }
+    else if (name === 'night') { a.smooth = 0.60; a.saturation = 0.95; a.auto_crop = false; a.black_level = 0.10; a.brightness = 0.45; }
+    else { a.smooth = 0.45; a.saturation = 1.05; a.auto_crop = false; a.black_level = 0.07; a.brightness = 0.85; }
     renderInspector();
     syncCfg();
   }
